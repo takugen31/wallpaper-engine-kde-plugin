@@ -22,6 +22,66 @@ KCM.GridView {
     property bool   showWorkshopLink: true
     property var    customConf: null              // {favor: Set} when showFavorites
     property string accessibleName: "Wallpapers"  // override per-caller (Orca announces this)
+    // WEK_BULK_SELECTION_V1: selection is independent from active wallpaper.
+    property bool multiSelectEnabled: false
+    property var selectedWorkshopIds: []
+    readonly property int selectedCount: selectedWorkshopIds.length
+    property int selectionAnchor: -1
+    property int _lastMouseModifiers: Qt.NoModifier
+
+    function clearSelection() {
+        selectedWorkshopIds = [];
+        selectionAnchor = -1;
+    }
+    function isMultiSelected(id) {
+        return selectedWorkshopIds.indexOf(String(id)) !== -1;
+    }
+    function selectAt(item, index, modifiers) {
+        if (!multiSelectEnabled || !item) return false;
+        const id = String(item.workshopid || "");
+        if (!id) return false;
+        const ctrl = Boolean(modifiers & Qt.ControlModifier);
+        const shift = Boolean(modifiers & Qt.ShiftModifier);
+        if (!ctrl && !shift) return false;
+        let ids = ctrl ? selectedWorkshopIds.slice() : [];
+        if (shift) {
+            const anchor = selectionAnchor < 0 ? index : selectionAnchor;
+            const lo = Math.min(anchor, index);
+            const hi = Math.max(anchor, index);
+            for (let i = lo; i <= hi; ++i) {
+                const row = view.model.get(i);
+                const key = String(row.workshopid || "");
+                if (key && ids.indexOf(key) === -1) ids.push(key);
+            }
+        } else {
+            const pos = ids.indexOf(id);
+            if (pos >= 0) ids.splice(pos, 1);
+            else ids.push(id);
+            selectionAnchor = index;
+        }
+        selectedWorkshopIds = ids;
+        return true;
+    }
+    function selectAllVisible() {
+        let ids = [];
+        for (let i = 0; i < view.model.count; ++i) {
+            const key = String(view.model.get(i).workshopid || "");
+            if (key && ids.indexOf(key) === -1) ids.push(key);
+        }
+        selectedWorkshopIds = ids;
+        selectionAnchor = ids.length ? 0 : -1;
+    }
+    focus: multiSelectEnabled
+    Keys.onPressed: (event) => {
+        if (!multiSelectEnabled) return;
+        if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_A) {
+            selectAllVisible();
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Escape && selectedCount > 0) {
+            clearSelection();
+            event.accepted = true;
+        }
+    }
     signal itemClicked(var item, int index)
     signal favorToggled(var item, int index)
     signal itemRightClicked(var item, int index, real x, real y)
@@ -78,6 +138,12 @@ KCM.GridView {
 
         actions: [
             Kirigami.Action {
+                visible: root.multiSelectEnabled
+                icon.name: root.isMultiSelected(workshopid) ? "checkbox-checked-symbolic" : "checkbox-symbolic"
+                tooltip: root.isMultiSelected(workshopid) ? "Deselect wallpaper" : "Select wallpaper"
+                onTriggered: root.selectAt(model, index, Qt.ControlModifier)
+            },
+            Kirigami.Action {
                 visible: root.showFavorites
                 icon.name: favor ? "user-bookmarks-symbolic" : "bookmark-add-symbolic"
                 tooltip: favor ? i18nc("@info:tooltip remove wallpaper from favorites", "Remove from favorites") : i18nc("@info:tooltip add wallpaper to favorites", "Add to favorites")
@@ -98,6 +164,27 @@ KCM.GridView {
         thumbnail: Rectangle {
             anchors.fill: parent
             color: "transparent"
+
+            // Selection overlay does not intercept thumbnail clicks.
+            Rectangle {
+                anchors.fill: parent
+                color: Qt.rgba(0.24, 0.48, 0.95, 0.22)
+                border.color: Kirigami.Theme.highlightColor
+                border.width: 3
+                radius: 3
+                z: 3
+                visible: root.multiSelectEnabled && root.isMultiSelected(workshopid)
+            }
+            // Capture Ctrl / Shift while letting GridDelegate own the click.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                z: 4
+                onPressed: (mouse) => {
+                    root._lastMouseModifiers = mouse.modifiers;
+                    mouse.accepted = false;
+                }
+            }
 
             Kirigami.Icon {
                 anchors.centerIn: parent
@@ -216,6 +303,10 @@ KCM.GridView {
             }
         }
         onClicked: {
+            const mods = root._lastMouseModifiers;
+            root._lastMouseModifiers = Qt.NoModifier;
+            if (root.selectAt(model, index, mods)) return;
+            if (root.multiSelectEnabled) root.clearSelection();
             view.currentIndex = index;
             root.itemClicked(model, index);
         }
@@ -237,6 +328,7 @@ KCM.GridView {
     }
 
     function backtoBegin() {
+        if (root.multiSelectEnabled) root.clearSelection();
         view.model = defaultModel
     }
 

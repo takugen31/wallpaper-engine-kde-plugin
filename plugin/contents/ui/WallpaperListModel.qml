@@ -9,6 +9,17 @@ Item {
     property var workshopDirs
     property var globalConfigPath
     property string filterStr: ""
+    // WEK_TITLE_SEARCH_PATCH_V1
+    property string searchText: ""
+
+    // WEK_SEARCH_V3: called directly by the wallpaper page.
+    function applyTitleSearch(value) {
+        const query = String(value || "");
+        root.searchText = query;
+        if (!root.loadEnabled) return Promise.resolve();
+        return folderWorker.filterToList(root.model, root.filterStr, folderWorker.model);
+    }
+
     property int sortMode: Common.SortMode.Id
     property bool loadEnabled: true
 
@@ -253,7 +264,11 @@ Item {
                 // cheaper than the old sort-then-filter, and as a side-effect
                 // leaves the source `data` array (folderWorker.model)
                 // un-mutated — findItem/titleOf scan it in load order.
-                const filtered = data.filter(filter);
+                const query = root.searchText.trim().toLowerCase();
+                const filtered = data.filter(item =>
+                    filter(item) && (query.length === 0 ||
+                        String(item.title || "").toLowerCase().includes(query))
+                );
                 filtered.sort(genSortCmp(sortMode));
 
                 model.clear();

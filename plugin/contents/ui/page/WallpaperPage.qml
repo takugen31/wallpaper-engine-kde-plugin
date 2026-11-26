@@ -47,6 +47,60 @@ RowLayout {
         manager: wallpaperPageRoot.playlistManager
     }
 
+    // WEK_BULK_SELECTION_V1: bulk actions reuse existing PlaylistManager.
+    Menu {
+        id: bulkPlaylistMenu
+        Repeater {
+            model: wallpaperPageRoot.playlistManager
+                ? wallpaperPageRoot.playlistManager.playlistsModel : null
+            delegate: MenuItem {
+                visible: id !== "__filtered_library__"
+                height: visible ? implicitHeight : 0
+                text: name
+                onTriggered: {
+                    const mgr = wallpaperPageRoot.playlistManager;
+                    const grid = picViewLoader.item;
+                    if (!mgr || !grid) return;
+                    const ids = grid.selectedWorkshopIds.slice();
+                    for (const workshopId of ids) {
+                        if (typeof mgr.playlistContains !== "function"
+                            || !mgr.playlistContains(id, workshopId))
+                            mgr.addItem(id, workshopId);
+                    }
+                    grid.clearSelection();
+                }
+            }
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: "New playlist…"
+            onTriggered: bulkPlaylistNameDialog.open()
+        }
+    }
+    Dialog {
+        id: bulkPlaylistNameDialog
+        title: "New playlist for selected wallpapers"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: TextField {
+            id: bulkPlaylistNameInput
+            placeholderText: "Playlist name"
+            selectByMouse: true
+        }
+        onAccepted: {
+            const mgr = wallpaperPageRoot.playlistManager;
+            const grid = picViewLoader.item;
+            if (!mgr || !grid || !bulkPlaylistNameInput.text.trim()) return;
+            const id = mgr.createPlaylist(bulkPlaylistNameInput.text.trim());
+            if (!id) return;
+            for (const workshopId of grid.selectedWorkshopIds)
+                mgr.addItem(id, workshopId);
+            grid.clearSelection();
+            bulkPlaylistNameInput.text = "";
+        }
+    }
+
     // Reset confirmation dialogs live at page root — they're Popups, not
     // QQuickItems, so they can't sit inside OptionGroup's `content` list.
     Dialog {
@@ -214,6 +268,88 @@ RowLayout {
                             onTriggered: saveFilterPrompt.open()
                         }
                     ]
+                }
+            }
+
+            // WEK_TITLE_SEARCH_PATCH_V1: search downloaded wallpaper titles.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                TextField {
+                    id: wallpaperTitleSearch
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Search downloaded wallpapers by title…")
+                    selectByMouse: true
+                    onTextChanged: wallpaperSearchDebounce.restart()
+
+                    // Prevent Enter from closing the settings dialog.
+                    Keys.priority: Keys.BeforeItem
+
+                    Keys.onReturnPressed: (event) => {
+                        wallpaperSearchDebounce.stop()
+                        wpListModel.applyTitleSearch(text)
+                        event.accepted = true
+                    }
+
+                    Keys.onEnterPressed: (event) => {
+                        wallpaperSearchDebounce.stop()
+                        wpListModel.applyTitleSearch(text)
+                        event.accepted = true
+                    }
+                }
+
+                ToolButton {
+                    text: "×"
+                    enabled: wallpaperTitleSearch.text.length > 0
+                    onClicked: wallpaperTitleSearch.clear()
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Clear search")
+                }
+
+                Timer {
+                    id: wallpaperSearchDebounce
+                    interval: 180
+                    repeat: false
+                    onTriggered: wpListModel.applyTitleSearch(wallpaperTitleSearch.text)
+                }
+            }
+
+            // WEK_SEARCH_V3: visible tracing to distinguish input/model/list problems.
+            Label {
+                Layout.fillWidth: true
+                text: "Search: " + wpListModel.searchText
+                    + "  |  Results: " + wpListModel.model.count
+                    + " / " + wpListModel.countNoFilter
+                font.pixelSize: 11
+                opacity: 0.7
+            }
+
+            // WEK_BULK_SELECTION_V1: visible selection status and bulk operations.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Label {
+                    Layout.fillWidth: true
+                    text: picViewLoader.item && picViewLoader.item.selectedCount
+                          ? picViewLoader.item.selectedCount + " wallpapers selected"
+                          : "Ctrl+click: toggle  ·  Shift+click: range"
+                    elide: Text.ElideRight
+                }
+                Button {
+                    text: "Select all"
+                    onClicked: if (picViewLoader.item) picViewLoader.item.selectAllVisible()
+                }
+                Button {
+                    text: "Add to playlist…"
+                    enabled: picViewLoader.item && picViewLoader.item.selectedCount > 0
+                             && wallpaperPageRoot.playlistManager
+                    onClicked: bulkPlaylistMenu.popup()
+                }
+                Button {
+                    text: "Clear"
+                    enabled: picViewLoader.item && picViewLoader.item.selectedCount > 0
+                    onClicked: if (picViewLoader.item) picViewLoader.item.clearSelection()
                 }
             }
 
@@ -396,6 +532,7 @@ RowLayout {
                     animatedPreviewActive: cfg_AnimatedPreview
                     showFavorites: true
                     showWorkshopLink: true
+                    multiSelectEnabled: true
                     customConf: root.customConf
                     autoCommitOnIndexResolve: !cfg_WallpaperSource
                     accessibleName: "Wallpaper Engine wallpapers"
